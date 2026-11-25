@@ -143,7 +143,11 @@ class MideaAC:
 
 
 class KasadPlug:
-    """A Kasa outlet through the local kasad daemon (~/repos/meds/kasa): GET /on|off/<alias>."""
+    """A Kasa outlet through the local kasad daemon (~/repos/meds/kasa): GET /on|off|state/<alias>.
+
+    kasad owns the Kasa side (KLAP auth, MAC-tracked discovery, one session per strip) and is shared
+    with the Stream Deck keys, so airctl never talks to the strips itself. Name the outlet with an
+    alias in kasa.conf [aliases] (e.g. vent-fan = kasa-7cd9/1) so airctl's config survives renames."""
 
     def __init__(self, alias, url="http://127.0.0.1:8787"):
         self.alias, self.url = alias, url.rstrip("/")
@@ -165,7 +169,9 @@ class KasadPlug:
             body = r.json()
         if not body.get("ok"):
             raise RuntimeError(f"kasad: {body.get('error')}")
-        log.info("plug %s %s", self.alias, body.get("state"))
+        if body.get("state") != ("on" if on else "off"):
+            raise RuntimeError(f"kasad: {self.alias} still reports {body.get('state')}")
+        log.info("plug %s %s, confirmed", self.alias, body.get("state"))
 
 
 ACTUATORS = {"none": NoneActuator, "midea_ac": MideaAC, "kasad": KasadPlug}

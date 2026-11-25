@@ -136,11 +136,22 @@ class Climate
     s
   end
 
+  FEATURE_LABELS = { 'cooling' => 'AC', 'ventilation' => 'Fan' }.freeze
+
+  def feature_label(name)
+    FEATURE_LABELS.fetch(name, name.to_s.capitalize)
+  end
+
+  def feature_color(name)
+    name == 'ventilation' ? Colors.c35 : Colors.c39
+  end
+
   def feature_line(name, f)
     state = f['on'] ? "#{Colors.c39}ON #{Colors.reset}" : "#{Colors.c244}off#{Colors.reset}"
     s = +"  #{Colors.white_bold}#{name.ljust(12)}#{Colors.reset}#{state}"
     s << " for #{ago(f['since'])}" if f['since']
     s << "  #{Colors.c214}(min #{f['on'] ? 'run' : 'rest'} #{f['hold_remaining_s'] / 60}m left)#{Colors.reset}" if f['hold_remaining_s'].to_i.positive?
+    s << "  #{Colors.c214}MANUAL#{f['mode_reason'] == 'no_sensor' ? ' (no sensor)' : ''}#{Colors.reset}" if f['mode'] == 'manual'
     s << "  #{Colors.c201}DRY RUN#{Colors.reset}" if f['dry_run']
     s << "  #{Colors.c196}error: #{f['error']}#{Colors.reset}" if f['error']
     conds = (f['conditions'] || []).map do |c|
@@ -170,14 +181,21 @@ class Climate
       temp[i] << r['temp_f'] if r['temp_f']
     end
 
-    switches = (data['events'] || []).select { |e| e['type'] == 'switch' && e['feature'] == 'cooling' }
-    current_on = data.dig('status', 'features', 'cooling', 'on')
-    ac = Array.new(buckets) do |i|
-      t_end = start + (i + 1) * span
-      last = switches.select { |e| e['ts'] <= t_end }.last
-      on = last ? last['on'] : (switches.first ? !switches.first['on'] : current_on)
-      t_start = t_end - span
-      on || switches.any? { |e| e['on'] && e['ts'].between?(t_start, t_end) }
+    # One row per feature that is configured now or switched in the window (AC, vent fan, ...).
+    events = data['events'] || []
+    names = (data.dig('status', 'features') || {}).keys |
+            events.select { |e| e['type'] == 'switch' }.map { |e| e['feature'] }.compact
+    feature_rows = names.map do |name|
+      switches = events.select { |e| e['type'] == 'switch' && e['feature'] == name }
+      current_on = data.dig('status', 'features', name, 'on')
+      cells = Array.new(buckets) do |i|
+        t_end = start + (i + 1) * span
+        last = switches.select { |e| e['ts'] <= t_end }.last
+        on = last ? last['on'] : (switches.first ? !switches.first['on'] : current_on)
+        t_start = t_end - span
+        on || switches.any? { |e| e['on'] && e['ts'].between?(t_start, t_end) }
+      end
+      [name, cells]
     end
     feedback = Array.new(buckets) { false }
     (data['events'] || []).each do |e|
@@ -201,7 +219,6 @@ class Climate
       avg = v.empty? ? nil : v.sum / v.size
       "#{co2_bg(avg, colors)}#{' ' * width}#{Colors.reset}"
     end
-    ac_cells = ac.map { |on| on ? "#{Colors.c39}#{'▀' * width}#{Colors.reset}" : ' ' * width }
     temp_cells = temp.map do |v|
       next ' ' * width if v.empty?
 
@@ -215,7 +232,9 @@ class Climate
       "#{Colors.yellow_bold}Last 24h#{Colors.reset} #{Colors.c244}(#{BUCKET_MINUTES}m cells, now at right)#{Colors.reset}",
       "#{label}#{Colors.c244}#{hours_row}#{Colors.reset}",
       row.call('CO2', co2_cells),
-      row.call('AC', ac_cells),
+      *feature_rows.map do |name, cells|
+        row.call(feature_label(name), cells.map { |on| on ? "#{feature_color(name)}#{'▀' * width}#{Colors.reset}" : ' ' * width })
+      end,
       row.call('Temp F', temp_cells),
       row.call('Notes', fb_cells),
     ].join("\n") + "\n"
@@ -234,7 +253,7 @@ class Climate
         label = FEEDBACK_KEYS.values.find { |v, _| v == e['value'] }&.last || e['value']
         "#{Colors.c244}#{t}#{Colors.reset}  #{Colors.c214}Kim: #{label}#{Colors.reset}  " \
           "#{co2_color(e['co2'], colors)}co2 #{e['co2']}#{Colors.reset} #{e['temp_f']}F #{e['humidity']}% " \
-          "#{Colors.c244}AC #{e.dig('features', 'cooling') ? 'on' : 'off'}#{Colors.reset}"
+          "#{Colors.c244}#{(e['features'] || {}).map { |n, on| "#{feature_label(n)} #{on ? 'on' : 'off'}" }.join(' ')}#{Colors.reset}"
       when 'error'
         "#{Colors.c244}#{t}#{Colors.reset}  #{Colors.c196}#{e['feature']} error: #{e['message']}#{Colors.reset}"
       when 'display'

@@ -16,7 +16,7 @@
     },
     {
       "Icon": "action",
-      "Name": "AC on/off",
+      "Name": "On/off + mode",
       "States": [
         {
           "Image": "key",
@@ -25,7 +25,7 @@
         }
       ],
       "SupportedInMultiActions": false,
-      "Tooltip": "Tap: AC on/off (AUTO: on runs until the room cools, off pauses automation 10m). Hold: switch AUTO/MANUAL",
+      "Tooltip": "Tap: on/off. Hold: AUTO/MANUAL. Controls the AC, or the feature in the key's settings (e.g. ventilation)",
       "UUID": "com.kndonlee.airctl.ac"
     },
     {
@@ -90,10 +90,10 @@
   "CodePath": "plugin.html",
   "Category": "airctl",
   "CategoryIcon": "category",
-  "Description": "Live CO2, manual AC on/off and setpoint, and heater setpoint keys (airctl at http://127.0.0.1:8788, heater-ir board).",
+  "Description": "Live CO2, manual on/off + AUTO/MANUAL for airctl features (AC, vent fan), AC setpoint, and heater keys (airctl at http://127.0.0.1:8788).",
   "Name": "airctl CO2",
   "Icon": "plugin",
-  "Version": "1.3.0",
+  "Version": "1.4.0",
   "OS": [
     {
       "Platform": "mac",

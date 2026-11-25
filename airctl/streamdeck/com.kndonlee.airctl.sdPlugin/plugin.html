@@ -4,11 +4,15 @@
 <body>
 <script>
 // Stream Deck HTML plugin (SDK 2) for the local airctl daemon.
-//   com.kndonlee.airctl.co2 : live CO2 / temp / AC indicator (press = refresh)
-//   com.kndonlee.airctl.ac  : AC on/off (tap = toggle) and AUTO/MANUAL mode (long press, >= LONG_MS)
+//   com.kndonlee.airctl.co2 : live CO2 / temp / running-feature indicator (press = refresh)
+//   com.kndonlee.airctl.ac  : feature on/off (tap = toggle) and AUTO/MANUAL mode (long press, >= LONG_MS).
+//                             Which feature: the key's settings {"feature": "ventilation"}; default cooling.
 //   com.kndonlee.airctl.acdown / acup     : AC setpoint ~1F through airctl /control (shows the setpoint)
 //   com.kndonlee.airctl.heatdown / heatup : heater setpoint via airctl's /heater relay (no state readback)
-// Status JSON: { co2, temp_f, reading_ts, colors, features: { cooling: { on, mode, mode_reason, target_f } } }
+// Status JSON: { co2, temp_f, reading_ts, colors, features: { <name>: { on, mode, mode_reason, target_f } } }
+// A feature missing from /status is disabled in airctl's config (e.g. the AC off for the season).
+const FEATURES = { cooling: { label: "AC", color: "#1e90ff" }, ventilation: { label: "FAN", color: "#00c070" } };
+const featureInfo = (name) => FEATURES[name] || { label: name.slice(0, 4).toUpperCase(), color: "#1e90ff" };
 const BASE = "http://127.0.0.1:8788";
 const LONG_MS = 600;
 const pressTimers = new Map();   // AC context -> long-press timer (deleted once it fires)
@@ -24,6 +28,7 @@ const FONT = "-apple-system, Helvetica, Arial, sans-serif";
 
 let ws = null;
 const keys = new Map();   // context -> action UUID
+const keyFeature = new Map();   // context -> feature name (com.kndonlee.airctl.ac keys)
 let last = null;
 let lastError = null;
 const busy = new Set();   // AC contexts mid-toggle
@@ -78,17 +83,18 @@ function drawCO2() {
     g.fillText(text, 72, 72);
     g.fillRect(22, 100, 100, 5);
     g.globalAlpha = 1;
-    const cooling = st.features && st.features.cooling && st.features.cooling.on;
+    const running = Object.keys(st.features || {}).find((n) => st.features[n].on);
     g.font = `500 18px ${FONT}`;
     g.fillStyle = "#c7d0d6";
     const temp = st.temp_f != null ? `${Math.round(st.temp_f)}°F` : "";
-    if (cooling) {
-      g.fillText(temp, 52, 125);
-      g.fillStyle = "#1e90ff";
-      roundRect(g, 80, 113, 42, 24, 7); g.fill();
+    if (running) {
+      const fi = featureInfo(running);
+      g.fillText(temp, 50, 125);
+      g.fillStyle = fi.color;
+      roundRect(g, 76, 113, 50, 24, 7); g.fill();
       g.fillStyle = "#ffffff";
       g.font = `700 16px ${FONT}`;
-      g.fillText("AC", 101, 126);
+      g.fillText(fi.label, 101, 126);
     } else {
       g.fillText(stale ? "stale" : temp, 72, 125);
     }
@@ -98,10 +104,12 @@ function drawCO2() {
 
 function drawAC(ctx) {
   const [c, g] = canvas();
-  const f = last && last.features && last.features.cooling;
+  const name = keyFeature.get(ctx) || "cooling";
+  const fi = featureInfo(name);
+  const f = last && last.features && last.features[name];
   g.fillStyle = "#8a98a2";
   g.font = `600 22px ${FONT}`;
-  g.fillText("AC", 72, 24);
+  g.fillText(fi.label, 72, 24);
   if (busy.has(ctx)) {
     g.fillStyle = "#c7d0d6";
     g.font = `700 30px ${FONT}`;
@@ -111,10 +119,10 @@ function drawAC(ctx) {
     g.font = `700 40px ${FONT}`;
     g.fillText("--", 72, 72);
     g.font = `500 18px ${FONT}`;
-    g.fillText(lastError ? "offline" : "waiting", 72, 120);
+    g.fillText(lastError ? "offline" : last ? "disabled" : "waiting", 72, 120);
   } else {
     const on = !!f.on;
-    g.fillStyle = on ? "#1e90ff" : "#2a3238";
+    g.fillStyle = on ? fi.color : "#2a3238";
     roundRect(g, 22, 46, 100, 52, 14); g.fill();
     g.fillStyle = on ? "#ffffff" : "#8a98a2";
     g.font = `800 34px ${FONT}`;
@@ -153,7 +161,7 @@ function drawStep(ctx, action) {
     g.fillText(dir === "up" ? "warmer" : "cooler", 72, 122);
   } else {
     const f = last && last.features && last.features.cooling;
-    g.fillText(f && f.target_f != null ? `set ${f.target_f}°F` : (lastError ? "offline" : "--"), 72, 122);
+    g.fillText(f && f.target_f != null ? `set ${f.target_f}°F` : lastError ? "offline" : last ? "off season" : "--", 72, 122);
   }
   return c.toDataURL("image/png");
 }
@@ -183,7 +191,8 @@ async function toggleAC(ctx, query = "set=toggle") {
   if (busy.has(ctx)) return;
   busy.add(ctx); draw();
   try {
-    const res = await fetch(`${BASE}/control?feature=cooling&${query}&source=streamdeck`, { cache: "no-store" });
+    const feature = encodeURIComponent(keyFeature.get(ctx) || "cooling");
+    const res = await fetch(`${BASE}/control?feature=${feature}&${query}&source=streamdeck`, { cache: "no-store" });
     const body = await res.json();
     if (!res.ok || !body.ok) throw new Error(body.error || "HTTP " + res.status);
     send({ event: "showOk", context: ctx });
@@ -238,8 +247,13 @@ function connectElgatoStreamDeckSocket(inPort, inPluginUUID, inRegisterEvent, in
   ws.onopen = () => send({ event: inRegisterEvent, uuid: inPluginUUID });
   ws.onmessage = (evt) => {
     const msg = JSON.parse(evt.data);
-    if (msg.event === "willAppear") { keys.set(msg.context, msg.action); draw(); poll(); }
-    else if (msg.event === "willDisappear") { keys.delete(msg.context); }
+    if (msg.event === "willAppear" || msg.event === "didReceiveSettings") {
+      keys.set(msg.context, msg.action);
+      const settings = (msg.payload && msg.payload.settings) || {};
+      if (settings.feature) keyFeature.set(msg.context, settings.feature); else keyFeature.delete(msg.context);
+      draw(); poll();
+    }
+    else if (msg.event === "willDisappear") { keys.delete(msg.context); keyFeature.delete(msg.context); }
     else if (msg.event === "keyDown" && msg.action === "com.kndonlee.airctl.ac") {
       // Tap toggles on key-up; holding LONG_MS switches AUTO/MANUAL (and never switches the AC).
       const ctx = msg.context;

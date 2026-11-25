@@ -1,12 +1,12 @@
 # airctl: CO₂ / temperature thermostat + Tivoo display
 
 Runs on Kimberly's iMac as a LaunchAgent. It reads an Aranet4, switches the Toshiba portable AC
-(and later a vent fan) on configurable thresholds, shows CO₂/temp/humidity on a Divoom Tivoo, and
+(summer) and a vent fan on a Kasa outlet (winter) on configurable thresholds, shows CO₂/temp/humidity on a Divoom Tivoo, and
 logs every decision so the meds **Climate** page (`c`, or space to cycle) can explain what happened.
 
 ```
-Aranet4 ─BLE─► airctl ─┬─► cooling:     Toshiba AC (msmart-ng, local LAN)
-                       ├─► ventilation: Kasa outlet via kasad :8787   (disabled until the fan exists)
+Aranet4 ─BLE─► airctl ─┬─► cooling:     Toshiba AC (msmart-ng, local LAN)        enabled = true|false per season
+                       ├─► ventilation: Kasa outlet "vent-fan" via kasad :8787 (kasad also serves the Stream Deck)
                        ├─► Tivoo (tivoo.py subprocess, Bluetooth Classic)
                        ├─► data/ readings-*.jsonl, events-*.jsonl, status.json
                        └─► HTTP :8788  /status  /history?hours=24  /feedback?value=…  /control?feature=cooling&set=toggle
@@ -36,6 +36,14 @@ The Tivoo accepts one controller at a time, so only one machine should run the s
 ./airctlctl restart     # after editing config.toml or pulling code
 ./airctlctl uninstall-service
 ```
+
+## Features are composable
+
+Each `[[control]]` block is one feature: conditions (CO2/temp bands), timing, manual/mode rules,
+and an actuator (`midea_ac`, `kasad`, `none`). Turn one off with `enabled = false`; it is then not
+contacted, drops out of `/status`, and its Stream Deck keys show "disabled" / "off season".
+The Stream Deck on/off + mode key controls `cooling` unless its settings say
+`{"feature": "ventilation"}`.
 
 ## AC rules (cooling)
 

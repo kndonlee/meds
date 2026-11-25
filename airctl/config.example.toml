@@ -76,7 +76,7 @@ brightness_ramp = 10     # max change per ambient poll (%), so it eases rather t
 # the minimum (60F requested, clamped to the unit's 16C/61F) to keep the compressor on regardless.
 [[control]]
 name = "cooling"
-enabled = true
+enabled = true           # false = AC out for the season: not contacted at all; its Stream Deck keys say so
 min_on_seconds = 0       # no minimum: off as soon as CO2 reaches off_below (the AC is loud)
 min_off_seconds = 600    # once off, stay off at least 10 min
 stale_seconds = 900      # no reading this long (AUTO): MANUAL mode "no sensor" + off; back to AUTO on the next reading
@@ -92,13 +92,18 @@ conditions = [
 actuator = { type = "midea_ac", credentials = "ac.json", mode = "cool", fan_speed = "auto", target_temp_f = 60, beep = false, dry_run = false }
 
 # --- Ventilation: CO2 -> vent fan on a Kasa outlet (via kasad in ~/repos/meds/kasa) ---
+# kasad owns the strips (auth, discovery by MAC) and is shared with the Stream Deck; airctl just calls
+# its HTTP API. Name the outlet in kasa.conf [aliases], e.g. `vent-fan = kasa-7cd9/1` (strip/index,
+# survives renames in the Kasa app). Same manual rules as cooling: a manual on/off holds for
+# manual_off_hold_minutes, then the CO2 band decides; MANUAL mode, no-sensor fallback as above.
 [[control]]
 name = "ventilation"
-enabled = false          # enable once the vent fan is plugged in
+enabled = false          # true once the vent fan is plugged in
 min_on_seconds = 300
 min_off_seconds = 300
 stale_seconds = 900
+manual_off_hold_minutes = 10
 conditions = [
-  { metric = "co2", on_above = 1100, off_below = 800 },
+  { metric = "co2", on_above = 1500, off_below = 1000 },
 ]
-actuator = { type = "kasad", alias = "vent-fan", url = "http://127.0.0.1:8787", dry_run = true }
+actuator = { type = "kasad", alias = "vent-fan", url = "http://127.0.0.1:8787", dry_run = false }
