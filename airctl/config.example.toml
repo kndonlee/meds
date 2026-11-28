@@ -44,7 +44,7 @@ interval = 1
 # Kimberly's iMac (sensor reads low): daytime room ~2.1, lamp on ~3, lights off 0.1-1.7.
 enabled = true
 dark_below = 1.2          # lux at/below this ...
-dark_after_seconds = 120  # ... for this long -> screen off
+dark_after_seconds = 15   # ... for this long -> screen off
 light_above = 1.8         # lux at/above this ...
 light_after_seconds = 15  # ... for this long -> screen back on
 poll_seconds = 5
