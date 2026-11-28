@@ -23,37 +23,6 @@ class NoneDisplay:
     def __init__(self, **_ignored):
         pass
 
-    def target_brightness(self, lux):
-        """Brightness % for a lux level from the curve (log-lux interpolation, clamped at the ends)."""
-        pts = self.curve
-        if lux <= pts[0][0]:
-            return round(pts[0][1])
-        if lux >= pts[-1][0]:
-            return round(pts[-1][1])
-        for (l0, p0), (l1, p1) in zip(pts, pts[1:]):
-            if l0 <= lux <= l1:
-                f = (math.log10(lux) - math.log10(l0)) / (math.log10(l1) - math.log10(l0))
-                return round(p0 + f * (p1 - p0))
-
-    async def set_lux(self, lux):
-        """Called on every ambient reading: adjust brightness toward the curve (not while dark)."""
-        if not self.curve or lux is None or lux <= 0:
-            return
-        target = self.target_brightness(lux)
-        if abs(target - self.brightness) < self.step:
-            self._first_lux = False
-            return
-        delta = target - self.brightness if self._first_lux else max(-self.ramp, min(self.ramp, target - self.brightness))
-        self._first_lux = False
-        self.brightness = int(max(1, min(100, self.brightness + delta)))
-        if self.dark:
-            return  # remembered; applied when the room gets light again
-        try:
-            await self._send(f"brightness {self.brightness}")
-            log.info("tivoo brightness %d%% (%.1f lux, target %d%%)", self.brightness, lux, target)
-        except Exception as e:
-            log.warning("tivoo brightness command failed: %s", e)
-
     async def set_dark(self, dark):
         pass
 

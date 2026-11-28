@@ -271,7 +271,7 @@ async def run(cfg):
 
         hcfg = dict(cfg.get("heater_ir", {}))
         heater = HeaterIR(**{k: v for k, v in hcfg.items() if k != "enabled"}) if hcfg.pop("enabled", True) else None
-        server = await Web(datalog, state, wcfg.get("host", "0.0.0.0"), wcfg.get("port", 8788),
+        server = await Web(datalog, state, wcfg.get("host", "127.0.0.1"), wcfg.get("port", 8788),
                            control_fn=control_fn, heater=heater).start()
 
     async def watchdog():

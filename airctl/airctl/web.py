@@ -42,7 +42,7 @@ def read_jsonl_since(directory, kind, since):
 
 
 class Web:
-    def __init__(self, datalog, state_fn, host="0.0.0.0", port=8788, control_fn=None, heater=None):
+    def __init__(self, datalog, state_fn, host="127.0.0.1", port=8788, control_fn=None, heater=None):
         self.datalog, self.state_fn, self.control_fn, self.heater = datalog, state_fn, control_fn, heater
         self.host, self.port = host, port
 

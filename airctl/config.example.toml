@@ -21,8 +21,8 @@ directory = "data"       # readings/events JSONL + status.json, read by the meds
 keep_days = 14
 
 [web]
-enabled = true           # http://<host>:8788/status, /history?hours=24, /feedback?value=too_warm
-host = "0.0.0.0"         # LAN-visible so other machines' meds dashboards can read it
+enabled = true           # http://127.0.0.1:8788/status, /history?hours=24, /feedback?value=too_warm
+host = "127.0.0.1"       # this Mac only: the controls (heater, vent) take commands from local clients only
 port = 8788
 
 [heater_ir]

@@ -4,3 +4,4 @@ ac.json
 config.toml
 data/
 *.log
+config.toml.bak*
