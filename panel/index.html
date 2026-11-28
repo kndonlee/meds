@@ -147,7 +147,7 @@ input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:18px;heigh
       </div>
       <div class="card">
         <div class="chart-top">
-          <div class="seg" id="metric" role="group" aria-label="Metric"><button aria-pressed="true" data-v="co2">CO₂</button><button aria-pressed="false" data-v="temp_f">Temp</button><button aria-pressed="false" data-v="humidity">RH</button></div>
+          <div class="seg" id="metric" role="group" aria-label="Metric"><button aria-pressed="true" data-v="co2">CO₂</button><button aria-pressed="false" data-v="temp_f">Temp</button><button aria-pressed="false" data-v="humidity">RH</button><button aria-pressed="false" data-v="pressure_hpa">hPa</button></div>
           <div class="seg" id="range" role="group" aria-label="Range"><button aria-pressed="false" data-v="6">6 h</button><button aria-pressed="true" data-v="24">24 h</button><button aria-pressed="false" data-v="72">3 d</button></div>
           <div class="legend"><span><i style="background:color-mix(in srgb,var(--teal) 25%,transparent)"></i>vent</span><span><i style="background:color-mix(in srgb,#2F6FD0 25%,transparent)"></i>AC</span><span><i style="background:color-mix(in srgb,var(--muted) 18%,transparent)"></i>dark</span></div>
         </div>
@@ -321,7 +321,8 @@ function renderChart(){
   raw.forEach(r => { const k = Math.floor(r.ts / bucket); const a = b.get(k) || [0,0]; a[0] += r[S.metric]; a[1]++; b.set(k, a); });
   const pts = [...b].map(([k,[s,n]]) => [k*bucket + bucket/2, s/n]);
   const W = 640, H = 210, L = 40, R = 12, T = 12, B = 24;
-  const lim = {co2:[400, Math.max(1600, ...pts.map(p=>p[1]+100))], temp_f:[Math.min(66, ...pts.map(p=>p[1]-1)), Math.max(76, ...pts.map(p=>p[1]+1))], humidity:[Math.min(20, ...pts.map(p=>p[1]-3)), Math.max(45, ...pts.map(p=>p[1]+3))]}[S.metric];
+  const lim = {co2:[400, Math.max(1600, ...pts.map(p=>p[1]+100))], temp_f:[Math.min(66, ...pts.map(p=>p[1]-1)), Math.max(76, ...pts.map(p=>p[1]+1))], humidity:[Math.min(20, ...pts.map(p=>p[1]-3)), Math.max(45, ...pts.map(p=>p[1]+3))],
+    pressure_hpa:[Math.floor(Math.min(...pts.map(p=>p[1])) - 2), Math.ceil(Math.max(...pts.map(p=>p[1])) + 2)]}[S.metric];
   const X = t => L + (t - x0) / (now - x0) * (W - L - R), Y = v => T + (1 - (v - lim[0]) / (lim[1] - lim[0])) * (H - T - B);
   let s = "";
   const spans = (pred, start) => { const out = []; let open = null;
@@ -330,7 +331,7 @@ function renderChart(){
   spans(e => e.type === "display", e => e.on === false).forEach(([a,c]) => s += `<rect x="${X(Math.max(a,x0))}" y="${T}" width="${Math.max(1, X(c) - X(Math.max(a,x0)))}" height="${H-T-B}" fill="var(--muted)" fill-opacity=".1"/>`);
   [["ventilation","var(--teal)"],["cooling","#2F6FD0"]].forEach(([f,col]) =>
     spans(e => e.type === "switch" && e.feature === f, e => e.on).forEach(([a,c]) => s += `<rect x="${X(Math.max(a,x0))}" y="${T}" width="${Math.max(2, X(c) - X(Math.max(a,x0)))}" height="${H-T-B}" fill="${col}" fill-opacity=".2"/>`));
-  const step = {co2:200, temp_f:2, humidity:5}[S.metric];
+  const step = {co2:200, temp_f:2, humidity:5, pressure_hpa:Math.max(1, Math.ceil((lim[1] - lim[0]) / 6))}[S.metric];
   for (let v = Math.ceil(lim[0]/step)*step; v <= lim[1]; v += step) s += `<line x1="${L}" x2="${W-R}" y1="${Y(v)}" y2="${Y(v)}" stroke="var(--rule)"/><text x="${L-6}" y="${Y(v)+3}" text-anchor="end">${v}</text>`;
   const cond = (S.air?.features?.ventilation?.conditions || []).find(c => c.metric === S.metric);
   if (cond) [[cond.off_below,"off","var(--warn)"],[cond.on_above,"on","var(--bad)"]].forEach(([v,l,c]) => s += `<line x1="${L}" x2="${W-R}" y1="${Y(v)}" y2="${Y(v)}" stroke="${c}" stroke-dasharray="4 3"/><text x="${W-R-2}" y="${Y(v)-4}" text-anchor="end">vent ${l} ${v}</text>`);
@@ -340,8 +341,8 @@ function renderChart(){
     const d = pts.map((p,i) => (i ? "L" : "M") + X(p[0]).toFixed(1) + " " + Y(p[1]).toFixed(1)).join(" ");
     s += `<path d="${d} L${X(pts[pts.length-1][0])} ${H-B} L${X(pts[0][0])} ${H-B} Z" fill="var(--teal)" fill-opacity=".08"/><path d="${d}" fill="none" stroke="var(--teal)" stroke-width="1.8" stroke-linejoin="round"/>`;
     const e = pts[pts.length-1]; s += `<circle cx="${X(e[0])}" cy="${Y(e[1])}" r="4" fill="var(--teal)" stroke="var(--card)" stroke-width="2"/>`;
-    const pk = pts.reduce((a,p) => p[1] > a[1] ? p : a), unit = {co2:" ppm", temp_f:"°F", humidity:"%"}[S.metric];
-    s += `<text x="${Math.min(W-R-60, Math.max(L+60, X(pk[0])))}" y="${Math.max(T+8, Y(pk[1])-7)}" text-anchor="middle">peak ${S.metric === "temp_f" ? pk[1].toFixed(1) : Math.round(pk[1])}${unit} · ${hm(pk[0])}</text>`;
+    const pk = pts.reduce((a,p) => p[1] > a[1] ? p : a), unit = {co2:" ppm", temp_f:"°F", humidity:"%", pressure_hpa:" hPa"}[S.metric];
+    s += `<text x="${Math.min(W-R-60, Math.max(L+60, X(pk[0])))}" y="${Math.max(T+8, Y(pk[1])-7)}" text-anchor="middle">peak ${S.metric === "temp_f" || S.metric === "pressure_hpa" ? pk[1].toFixed(1) : Math.round(pk[1])}${unit} · ${hm(pk[0])}</text>`;
   } else s += `<text x="${W/2}" y="${H/2}" text-anchor="middle">No readings in this range</text>`;
   svg.innerHTML = s;
 }

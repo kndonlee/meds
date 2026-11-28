@@ -26,8 +26,11 @@ FEEDBACK = {"too_warm", "too_cold", "stuffy", "too_loud", "ok"}
 
 
 def read_jsonl_since(directory, kind, since):
+    """Records with ts >= since from the daily files (one file per local day, so a window of
+    N days spans up to N + 1 files)."""
+    days = int((time.time() - since) // 86400) + 2
     out = []
-    for path in sorted(glob.glob(os.path.join(directory, f"{kind}-*.jsonl")))[-3:]:
+    for path in sorted(glob.glob(os.path.join(directory, f"{kind}-*.jsonl")))[-days:]:
         if os.path.getmtime(path) < since:
             continue
         with open(path) as f:
