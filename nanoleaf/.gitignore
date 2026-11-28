@@ -1,0 +1,7 @@
+# secrets and location: never commit
+tokens.env
+config.json
+# runtime
+data/
+logs/
+__pycache__/
