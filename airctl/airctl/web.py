@@ -7,7 +7,7 @@
                                                     off = hold manual_off_hold_minutes; MANUAL: just switches)
   GET /control?feature=cooling&mode=auto|manual|toggle   AUTO/MANUAL mode (never switches the device itself)
   GET /control?feature=cooling&set=temp_up|temp_down   nudge the AC setpoint ~1F (until restart)
-  GET /heater/press/<button>?n=1   relay a press to the heater-ir board (power, up, down, timer)
+  GET /heater/press/<button>?n=1   relay a press to the heater-ir board (power, up, down, timer); logged as a heater event
   GET /heater/status               the board's own status
   GET /healthz
 """
@@ -92,7 +92,12 @@ class Web:
                     n = int(q.get("n", 1))
                 except ValueError:
                     return 400, {"ok": False, "error": "n must be a number"}
-                return await self.heater.press(path[len("/heater/press/"):], n)
+                button = path[len("/heater/press/"):]
+                code, body = await self.heater.press(button, n)
+                if code != 400:
+                    self.datalog.event("heater", button=button, n=n, ok=code == 200,
+                                       source=q.get("source", "streamdeck")[:40], error=body.get("error") if isinstance(body, dict) else None)
+                return code, body
             return 404, {"ok": False, "error": "not found"}
         if path == "/healthz":
             return 200, {"ok": True}
