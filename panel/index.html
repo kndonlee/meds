@@ -202,15 +202,16 @@ const pretty = a => KASA_LABELS[a] || a.replace(/-/g," ").replace(/^./, c => c.t
 
 let toastT;
 function toast(m, bad){const t=$("#toast");t.textContent=m;t.className="toast show"+(bad?" bad":"");clearTimeout(toastT);toastT=setTimeout(()=>t.className="toast",bad?4500:2200)}
-async function api(path){
-  const r = await fetch(path, {cache:"no-store"});
+async function api(path, method = "GET"){
+  const r = await fetch(path, {cache:"no-store", method});
   let j; try { j = await r.json(); } catch { j = {ok:false, error:`HTTP ${r.status}`}; }
+  if (r.status === 401) { document.body.innerHTML = '<p style="padding:2rem;font-family:var(--mono)">Not authorized on this device. Open the panel link with its key once.</p>'; }
   if (!r.ok || j.ok === false) throw new Error(j.error || `HTTP ${r.status}`);
   return j;
 }
 async function act(btn, path, done){
   btn && btn.classList.add("busy");
-  try { const j = await api(path); done && toast(done); await refreshFast(); await refreshSlow(); return j; }
+  try { const j = await api(path, "POST"); done && toast(done); await refreshFast(); await refreshSlow(); return j; }
   catch (e) { toast(e.message, true); }
   finally { btn && btn.classList.remove("busy"); }
 }

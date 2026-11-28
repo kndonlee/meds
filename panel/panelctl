@@ -8,6 +8,7 @@
 #   ./panelctl restart              pick up config/code changes
 #   ./panelctl status               launchd state + current readings
 #   ./panelctl logs                 follow the log
+#   ./panelctl link                 the link to open once on a new phone or laptop (sets its cookie)
 
 set -euo pipefail
 cd "$(dirname "$0")"
@@ -71,11 +72,16 @@ PLIST
     launchctl print "gui/$(id -u)/${PLIST_LABEL}" 2>/dev/null | grep -E '^\s+(state|pid|last exit code) =' || echo "service not installed"
     curl -sS --max-time 8 "http://127.0.0.1:${PORT}/api/health" && echo || echo "daemon not answering on :${PORT}"
     ;;
+  link)
+    [[ -f panel.key ]] || { echo "No panel.key yet; start the panel once." >&2; exit 1; }
+    echo "http://$(scutil --get LocalHostName).local:${PORT}/?key=$(cat panel.key)"
+    echo "(or by IP: http://$(ipconfig getifaddr en0 || ipconfig getifaddr en1):${PORT}/?key=...)"
+    ;;
   logs)
     tail -n 50 -f "$LOG"
     ;;
   *)
-    sed -n '3,11p' "$0" | sed 's/^# \{0,1\}//'
+    sed -n '3,12p' "$0" | sed 's/^# \{0,1\}//'
     exit 2
     ;;
 esac
