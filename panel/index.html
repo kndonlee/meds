@@ -1,0 +1,463 @@
+<!doctype html>
+<!-- Room control panel. Served by paneld.py at /, read from disk per request (edit and reload).
+     Talks only to paneld's /api/<service>/ proxy: kasa (outlets, shades), air (climate, vent, AC,
+     heater relay), leaf (Nanoleaf). A daemon that is down greys out only its own section.
+
+     Design (extends kasad's panel): amber = energized, teal = operable, rust = limit or fault.
+     Numbers are monospaced and tabular so values never jitter as they update. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Kim's room</title>
+<style>
+:root {
+  --paper:#F5F3EF; --card:#FFFFFF; --ink:#1B1A18; --muted:#77726B; --rule:#E1DCD3;
+  --amber:#C97F16; --teal:#2B7472; --rust:#B24E37; --linen:#C9BAA6;
+  --good:#3F8A4F; --warn:#C98A12; --bad:#B9412E; --sky1:#BBD3E0; --sky2:#E6EDF0;
+  --shadow:0 1px 2px rgba(27,26,24,.06),0 6px 18px rgba(27,26,24,.05);
+  --sans:"Avenir Next",-apple-system,system-ui,sans-serif;
+  --mono:ui-monospace,"SF Mono",Menlo,monospace;
+}
+@media (prefers-color-scheme: dark) { :root {
+  --paper:#161513; --card:#1F1D1A; --ink:#ECE8E1; --muted:#958F86; --rule:#33302B;
+  --amber:#E6A040; --teal:#55A9A5; --rust:#D66A50; --linen:#A2937F;
+  --good:#64B274; --warn:#E3A93C; --bad:#E06A52; --sky1:#2B3E49; --sky2:#1E2A31;
+  --shadow:0 1px 2px rgba(0,0,0,.3),0 6px 18px rgba(0,0,0,.25); color-scheme:dark; } }
+*{box-sizing:border-box}
+body{margin:0;background:var(--paper);color:var(--ink);font:15px/1.5 var(--sans);-webkit-font-smoothing:antialiased;padding:0 1rem 4rem}
+.wrap{max-width:66rem;margin:0 auto;display:grid;gap:1.5rem}
+h3{margin:0;font-size:1rem;font-weight:600}
+.eyebrow{font-size:11px;font-weight:600;letter-spacing:.18em;text-transform:uppercase;color:var(--muted)}
+code{font-family:var(--mono);font-size:.86em}
+.mast{display:flex;flex-wrap:wrap;align-items:baseline;gap:.4rem 1.2rem;padding:1.4rem 0 .9rem;border-bottom:1px solid var(--rule)}
+.word{font-size:1rem;font-weight:600;letter-spacing:.16em;text-transform:uppercase;margin:0}
+.svc{display:flex;flex-wrap:wrap;gap:.9rem;margin-left:auto;font:11px/1 var(--mono);color:var(--muted)}
+.dot{width:7px;height:7px;border-radius:50%;display:inline-block;background:var(--rule);margin-right:.35rem;vertical-align:middle}
+.dot.ok{background:var(--good)} .dot.bad{background:var(--bad)}
+.sect{display:grid;gap:.7rem}
+.sect-h{display:flex;align-items:baseline;gap:.7rem;flex-wrap:wrap}
+.sect-h .sub{font:12px/1 var(--mono);color:var(--muted)}
+.down{opacity:.45;pointer-events:none}
+.card{background:var(--card);border:1px solid var(--rule);border-radius:10px;box-shadow:var(--shadow);padding:1rem 1.1rem;min-width:0}
+.climate{display:grid;grid-template-columns:minmax(0,15rem) minmax(0,1fr);gap:1rem}
+@media (max-width:760px){.climate{grid-template-columns:1fr}}
+.co2{display:grid;gap:.7rem;align-content:start}
+.big{font:600 3.4rem/1 var(--sans);font-variant-numeric:tabular-nums;letter-spacing:-.02em}
+.big small{font:500 .95rem var(--mono);color:var(--muted);margin-left:.3rem;letter-spacing:0}
+.band{position:relative;height:8px;border-radius:4px}
+.band i{position:absolute;top:-4px;width:3px;height:16px;border-radius:2px;background:var(--ink);transform:translateX(-50%);transition:left .4s}
+.band-l{position:relative;height:12px;font:10px/1 var(--mono);color:var(--muted)}
+.band-l span{position:absolute;transform:translateX(-50%);white-space:nowrap}
+.band-l span:first-child{transform:none}.band-l span:last-child{transform:translateX(-100%)}
+.trio{display:grid;grid-template-columns:repeat(3,1fr);gap:.5rem;border-top:1px solid var(--rule);padding-top:.7rem}
+.trio div{display:grid;gap:.15rem}
+.trio b{font:600 1.15rem/1 var(--sans);font-variant-numeric:tabular-nums}
+.trio span,.age{font:10px/1 var(--mono);color:var(--muted);text-transform:uppercase;letter-spacing:.08em}
+.chart-top{display:flex;gap:.6rem;align-items:center;flex-wrap:wrap;margin-bottom:.4rem}
+.seg{display:inline-flex;border:1px solid var(--rule);border-radius:7px;overflow:hidden}
+.seg button{border:0;background:transparent;color:var(--muted);font:11px/1 var(--mono);padding:.4rem .6rem;cursor:pointer}
+.seg button[aria-pressed="true"]{background:var(--teal);color:var(--card)}
+.legend{margin-left:auto;display:flex;gap:.8rem;font:11px/1 var(--mono);color:var(--muted)}
+.legend i{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:.3rem;vertical-align:-1px}
+svg.chart{width:100%;height:auto;display:block}
+svg.chart text{fill:var(--muted);font:10px var(--mono)}
+.features{display:grid;grid-template-columns:repeat(auto-fit,minmax(17rem,1fr));gap:.8rem}
+.feat{display:grid;gap:.7rem;align-content:start}
+.feat-h{display:flex;align-items:center;gap:.5rem;flex-wrap:wrap}
+.chip{font:10px/1 var(--mono);letter-spacing:.08em;text-transform:uppercase;padding:.3rem .45rem;border-radius:5px;border:1px solid var(--rule);color:var(--muted)}
+.chip.on{background:color-mix(in srgb,var(--amber) 16%,var(--card));border-color:color-mix(in srgb,var(--amber) 45%,var(--rule));color:var(--amber)}
+.chip.warn{color:var(--warn);border-color:color-mix(in srgb,var(--warn) 50%,var(--rule))}
+.chip.fault{color:var(--bad);border-color:color-mix(in srgb,var(--bad) 50%,var(--rule))}
+.why{font:12px/1.5 var(--mono);color:var(--muted)}
+.why b{color:var(--ink);font-weight:600}
+.row{display:flex;gap:.45rem;flex-wrap:wrap;align-items:center}
+.btn{border:1px solid var(--rule);background:var(--paper);color:var(--ink);border-radius:7px;padding:.45rem .75rem;font:12px/1.2 var(--mono);cursor:pointer;transition:border-color .15s,color .15s}
+.btn:hover{border-color:var(--teal);color:var(--teal)}
+.btn:focus-visible,.seg button:focus-visible,.out:focus-visible,.ms button:focus-visible{outline:2px solid var(--teal);outline-offset:2px}
+.btn.primary{border-color:var(--teal);color:var(--teal)}
+.btn.lit{background:color-mix(in srgb,var(--amber) 14%,var(--card));border-color:color-mix(in srgb,var(--amber) 45%,var(--rule));color:var(--amber)}
+.btn[disabled]{opacity:.4;cursor:not-allowed}
+.btn.busy{opacity:.6;cursor:progress}
+.ms{display:inline-flex;border:1px solid var(--rule);border-radius:7px;overflow:hidden;margin-left:auto}
+.ms button{border:0;background:transparent;color:var(--muted);font:11px/1 var(--mono);padding:.45rem .6rem;cursor:pointer;letter-spacing:.06em}
+.ms button[aria-pressed="true"]{background:var(--ink);color:var(--paper)}
+.heat-pad{display:grid;grid-template-columns:repeat(4,1fr);gap:.4rem}
+.heat-pad .btn{padding:.65rem .2rem;text-align:center}
+.feat.off-season{opacity:.6}
+.leafs{display:grid;grid-template-columns:repeat(auto-fit,minmax(19rem,1fr));gap:.8rem}
+.leaf{display:grid;grid-template-columns:64px 1fr;gap:1rem;align-items:start}
+.leaf-b{display:grid;gap:.55rem;min-width:0}
+.states{display:flex;gap:.3rem;flex-wrap:wrap}
+.states span{font:10px/1 var(--mono);letter-spacing:.06em;padding:.3rem .4rem;border-radius:5px;color:var(--muted);border:1px dashed var(--rule)}
+.states span.cur{border-style:solid;border-color:var(--teal);color:var(--teal);background:color-mix(in srgb,var(--teal) 9%,var(--card))}
+input[type=range]{-webkit-appearance:none;appearance:none;width:100%;background:transparent;margin:0}
+input[type=range]::-webkit-slider-runnable-track{height:6px;border-radius:3px;background:var(--rule)}
+input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:18px;height:18px;margin-top:-6px;border-radius:50%;background:var(--card);border:2px solid var(--teal);box-shadow:var(--shadow);cursor:grab}
+.slide{display:grid;grid-template-columns:auto 1fr auto;gap:.6rem;align-items:center;font:11px/1 var(--mono);color:var(--muted)}
+.split{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:.8rem;align-items:start}
+@media (max-width:760px){.split{grid-template-columns:1fr}}
+.shades{display:grid;gap:.9rem}
+.shade{display:grid;grid-template-columns:48px 1fr;gap:.9rem}
+.win{position:relative;height:72px;border:1px solid var(--rule);border-radius:3px;overflow:hidden;background:linear-gradient(var(--sky1),var(--sky2))}
+.blind{position:absolute;inset:0 0 auto 0;background:repeating-linear-gradient(180deg,var(--linen) 0 3px,rgba(0,0,0,.05) 3px 4px);transition:height .6s}
+.nogo{position:absolute;left:0;right:0;bottom:0;background:repeating-linear-gradient(45deg,transparent 0 3px,color-mix(in srgb,var(--rust) 38%,transparent) 3px 5px);border-top:1.5px solid var(--rust)}
+.mv{position:absolute;inset:auto 0 0 0;text-align:center;font:8px/1.6 var(--mono);text-transform:uppercase;background:var(--teal);color:var(--card)}
+.shade-b{display:grid;gap:.4rem;min-width:0}
+.shade-h{display:flex;gap:.6rem;align-items:baseline}
+.shade-h .nm{font-weight:600}.shade-h .pct{margin-left:auto;font:600 .95rem/1 var(--mono);font-variant-numeric:tabular-nums}
+.sm{font:11px/1.3 var(--mono);color:var(--muted)} .sm.low{color:var(--rust)}
+.outs{display:grid;grid-template-columns:repeat(auto-fill,minmax(10rem,1fr));gap:.45rem}
+.out{display:flex;align-items:center;gap:.5rem;text-align:left;background:var(--card);border:1px solid var(--rule);border-radius:8px;padding:.55rem .65rem;color:var(--ink);font:13px/1.2 var(--sans);cursor:pointer;min-width:0}
+.out .lamp{width:9px;height:9px;border-radius:50%;background:var(--rule);flex:none}
+.out.on{background:color-mix(in srgb,var(--amber) 9%,var(--card));border-color:color-mix(in srgb,var(--amber) 38%,var(--rule))}
+.out.on .lamp{background:var(--amber);box-shadow:0 0 0 3px color-mix(in srgb,var(--amber) 22%,transparent)}
+.out.locked{cursor:default}
+.out small{display:block;font:10px/1.2 var(--mono);color:var(--muted)}
+.feed{display:grid;padding-block:.3rem}
+.ev{display:grid;grid-template-columns:6.4rem 5.5rem 1fr;gap:.7rem;padding:.45rem 0;border-top:1px solid var(--rule);font-size:.9rem;align-items:baseline}
+.ev:first-child{border-top:0}
+.ev time{font:12px/1 var(--mono);color:var(--muted);font-variant-numeric:tabular-nums}
+.src{font:10px/1 var(--mono);letter-spacing:.08em;text-transform:uppercase}
+.src.climate{color:var(--teal)} .src.lights{color:var(--amber)} .src.heater{color:var(--rust)}
+.ev .r{font:12px var(--mono);color:var(--muted)}
+@media (max-width:560px){.ev{grid-template-columns:5.6rem 1fr}.ev>span:last-child{grid-column:1/-1}}
+.fb{display:flex;gap:.4rem;flex-wrap:wrap;align-items:center}
+.fb .lab{font:11px/1 var(--mono);color:var(--muted);margin-right:.3rem}
+.more{justify-self:start}
+.toast{position:fixed;left:50%;bottom:1.2rem;transform:translateX(-50%) translateY(160%);background:var(--ink);color:var(--paper);font:12px/1.3 var(--mono);padding:.7rem 1rem;border-radius:8px;transition:transform .25s;z-index:20;max-width:calc(100% - 32px)}
+.toast.show{transform:translateX(-50%) translateY(0)} .toast.bad{background:var(--bad);color:#fff}
+@media (prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header class="mast">
+    <h1 class="word">Kim's room</h1>
+    <span class="svc" id="svc"></span>
+  </header>
+
+  <section class="sect" id="climate-sect" aria-label="Climate">
+    <div class="climate">
+      <div class="card co2">
+        <div class="row"><span class="eyebrow">CO₂ now</span><span class="age" id="age" style="margin-left:auto"></span></div>
+        <div class="big" id="co2">–<small>ppm</small></div>
+        <div><div class="band" id="band"><i id="mark" style="left:0"></i></div><div class="band-l" id="bandl"></div></div>
+        <div class="trio"><div><b id="temp">–</b><span>temp</span></div><div><b id="rh">–</b><span>RH</span></div><div><b id="hpa">–</b><span>hPa</span></div></div>
+      </div>
+      <div class="card">
+        <div class="chart-top">
+          <div class="seg" id="metric" role="group" aria-label="Metric"><button aria-pressed="true" data-v="co2">CO₂</button><button aria-pressed="false" data-v="temp_f">Temp</button><button aria-pressed="false" data-v="humidity">RH</button></div>
+          <div class="seg" id="range" role="group" aria-label="Range"><button aria-pressed="false" data-v="6">6 h</button><button aria-pressed="true" data-v="24">24 h</button><button aria-pressed="false" data-v="72">3 d</button></div>
+          <div class="legend"><span><i style="background:color-mix(in srgb,var(--teal) 25%,transparent)"></i>vent</span><span><i style="background:color-mix(in srgb,#2F6FD0 25%,transparent)"></i>AC</span><span><i style="background:color-mix(in srgb,var(--muted) 18%,transparent)"></i>dark</span></div>
+        </div>
+        <svg class="chart" id="chart" viewBox="0 0 640 210" role="img" aria-label="Climate history"></svg>
+      </div>
+    </div>
+    <div class="features" id="features"></div>
+  </section>
+
+  <section class="sect" id="leaf-sect" aria-label="Lights">
+    <div class="sect-h"><span class="eyebrow">Nanoleaf</span><span class="sub" id="sun"></span></div>
+    <div class="leafs" id="leafs"></div>
+  </section>
+
+  <div class="split" id="kasa-sect">
+    <section class="sect" aria-label="Shades">
+      <div class="sect-h"><span class="eyebrow">Shades</span><span class="sub">0 open · 100 closed</span></div>
+      <div class="card shades" id="shades"></div>
+    </section>
+    <section class="sect" aria-label="Outlets">
+      <div class="sect-h"><span class="eyebrow">Outlets</span></div>
+      <div class="outs" id="outs"></div>
+    </section>
+  </div>
+
+  <section class="sect" aria-label="Activity">
+    <div class="sect-h"><span class="eyebrow">Activity</span>
+      <div class="seg" id="filt" role="group" aria-label="Filter"><button aria-pressed="true" data-v="all">All</button><button aria-pressed="false" data-v="climate">Climate</button><button aria-pressed="false" data-v="heater">Heater</button><button aria-pressed="false" data-v="lights">Lights</button><button aria-pressed="false" data-v="manual">Presses</button></div>
+    </div>
+    <div class="card feed" id="feed"></div>
+    <button class="btn more" id="more">Show more</button>
+    <div class="fb" id="fb"><span class="lab">How does the room feel?</span>
+      <button class="btn" data-fb="too_warm">Too warm</button><button class="btn" data-fb="too_cold">Too cold</button><button class="btn" data-fb="stuffy">Stuffy</button><button class="btn" data-fb="too_loud">Too loud</button><button class="btn" data-fb="ok">Fine</button></div>
+  </section>
+</div>
+<div class="toast" id="toast" role="status"></div>
+
+<script>
+"use strict";
+const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
+const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+const S = {air:null, airHist:null, kasa:null, leaf:null, leafHist:null, heater:null, up:{}, metric:"co2", hours:24, filter:"all", rows:20};
+const FEAT = {ventilation:"Vent fan", cooling:"AC"};
+const KASA_LABELS = {"overhead-plant-light-higher":"Vent fan","reading-lampy":"Reading lamp","fridge-light-lower":"Fridge light","overhead-light-lower":"Overhead light"};
+const KASA_LOCKED = {"overhead-plant-light-higher":"controlled by the Vent card", "freezer":"kept on"};
+const LEAF_MODES = ["FOLLOW","FOLLOW_TEMP","MANUAL","OFF"], LEAF_TXT = {FOLLOW:"follow sun",FOLLOW_TEMP:"follow colour",MANUAL:"hands off",OFF:"off"};
+const hm = ts => new Date(ts*1000).toLocaleTimeString([], {hour:"2-digit", minute:"2-digit", hour12:false});
+const dayhm = ts => { const d = new Date(ts*1000), today = new Date().toDateString() === d.toDateString();
+  return (today ? "" : d.toLocaleDateString([], {weekday:"short"}) + " ") + hm(ts); };
+const mins = s => s < 90 ? `${Math.round(s)} s` : s < 5400 ? `${Math.round(s/60)} min` : `${(s/3600).toFixed(1)} h`;
+const pretty = a => KASA_LABELS[a] || a.replace(/-/g," ").replace(/^./, c => c.toUpperCase());
+
+let toastT;
+function toast(m, bad){const t=$("#toast");t.textContent=m;t.className="toast show"+(bad?" bad":"");clearTimeout(toastT);toastT=setTimeout(()=>t.className="toast",bad?4500:2200)}
+async function api(path){
+  const r = await fetch(path, {cache:"no-store"});
+  let j; try { j = await r.json(); } catch { j = {ok:false, error:`HTTP ${r.status}`}; }
+  if (!r.ok || j.ok === false) throw new Error(j.error || `HTTP ${r.status}`);
+  return j;
+}
+async function act(btn, path, done){
+  btn && btn.classList.add("busy");
+  try { const j = await api(path); done && toast(done); await refreshFast(); await refreshSlow(); return j; }
+  catch (e) { toast(e.message, true); }
+  finally { btn && btn.classList.remove("busy"); }
+}
+
+/* ------------------------------------------------------------------ data */
+async function load(key, path){ try { S[key] = await api(path); S.up[key] = true; } catch { S.up[key] = false; } }
+async function refreshFast(){
+  await Promise.all([load("air","/api/air/status"), load("kasa","/api/kasa/list"), load("leaf","/api/leaf/status")]);
+  render();
+}
+async function refreshSlow(){
+  await Promise.all([load("airHist",`/api/air/history?hours=${Math.max(S.hours,24)}`), load("leafHist","/api/leaf/history?hours=72")]);
+  renderChart(); renderFeed();
+}
+async function refreshHeater(){ await load("heater","/api/air/heater/status"); renderFeatures(); renderSvc(); }
+
+/* ---------------------------------------------------------------- render */
+function render(){ renderSvc(); renderClimate(); renderFeatures(); renderLeafs(); renderKasa(); }
+
+function renderSvc(){
+  const d = (k, label) => `<span><i class="dot ${S.up[k] === undefined ? "" : S.up[k] ? "ok" : "bad"}"></i>${label}</span>`;
+  $("#svc").innerHTML = d("air","climate") + d("kasa","outlets · shades") + d("leaf","lights") + d("heater","heater board");
+  $("#climate-sect").classList.toggle("down", !S.up.air);
+  $("#leaf-sect").classList.toggle("down", !S.up.leaf);
+  $("#kasa-sect").classList.toggle("down", !S.up.kasa);
+}
+
+function renderClimate(){
+  const a = S.air; if (!a) return;
+  const [orange, red] = a.colors || [1100, 1500];
+  const lo = 400, hi = 2000, pc = v => Math.max(0, Math.min(100, (v - lo) / (hi - lo) * 100));
+  $("#band").style.background = `linear-gradient(90deg,var(--good) 0 ${pc(orange)}%,var(--warn) ${pc(orange)}% ${pc(red)}%,var(--bad) ${pc(red)}%)`;
+  const vent = (a.features||{}).ventilation, cond = vent && vent.conditions && vent.conditions.find(c => c.metric === "co2");
+  const marks = [[lo, String(lo)]].concat(cond ? [[cond.off_below, String(cond.off_below)], [cond.on_above, String(cond.on_above)]] : []).concat([[hi, String(hi)]]);
+  $("#bandl").innerHTML = marks.map(([v,l]) => `<span style="left:${pc(v)}%">${l}</span>`).join("");
+  $("#co2").innerHTML = `${a.co2 ?? "–"}<small>ppm</small>`;
+  $("#mark").style.left = pc(a.co2 || lo) + "%";
+  $("#temp").textContent = a.temp_f == null ? "–" : `${a.temp_f.toFixed(1)}°F`;
+  $("#rh").textContent = a.humidity == null ? "–" : `${Math.round(a.humidity)}%`;
+  $("#hpa").textContent = a.pressure_hpa == null ? "–" : Math.round(a.pressure_hpa);
+  const age = a.reading_ts ? (Date.now()/1000 - a.reading_ts) : null;
+  $("#age").textContent = age == null ? "" : `Aranet ${mins(age)} ago`;
+  $("#age").style.color = age > 600 ? "var(--bad)" : "";
+}
+
+function lastRun(feature){
+  const ev = (S.airHist?.events || []).filter(e => e.type === "switch" && e.feature === feature);
+  for (let i = ev.length - 1; i >= 0; i--) if (!ev[i].on) {
+    const on = ev.slice(0, i).reverse().find(e => e.on);
+    return on ? `Last run ${dayhm(on.ts)} → ${hm(ev[i].ts)} (${mins(ev[i].ts - on.ts)}).` : `Last turned off ${dayhm(ev[i].ts)}.`;
+  }
+  return "";
+}
+
+function featureCard(name, f){
+  const label = FEAT[name] || name, cond = (f.conditions || [])[0] || {};
+  const metric = cond.metric === "co2" ? "CO₂" : cond.metric;
+  const chips = [`<span class="chip ${f.on ? "on" : ""}">${f.on ? "running" : "off"}</span>`];
+  if (f.mode === "manual") chips.push(`<span class="chip ${f.mode_reason === "no_sensor" ? "fault" : "warn"}">${f.mode_reason === "no_sensor" ? "no sensor" : "manual"}</span>`);
+  if (f.error) chips.push(`<span class="chip fault">fault</span>`);
+  if (f.dry_run) chips.push(`<span class="chip">dry run</span>`);
+  let why;
+  if (f.mode === "manual") why = f.mode_reason === "no_sensor"
+      ? `<b>No sensor readings</b>, so automation is paused. It returns to AUTO by itself when readings resume.`
+      : `<b>MANUAL</b>: the ${metric} rule is paused. Stays ${f.on ? "on" : "off"} until you change it or switch to AUTO.`;
+  else if (f.manual_run) why = `Turned on by hand: runs until the room reaches <b>${f.run_until_temp_f ?? 68}°F</b>.`;
+  else if (f.manual_remaining_s > 0) why = `Turned ${f.on ? "on" : "off"} by hand. The ${metric} rule resumes in <b>${mins(f.manual_remaining_s)}</b>.`;
+  else if (f.on) why = `Running${f.since ? ` since ${dayhm(f.since)} (${mins(Date.now()/1000 - f.since)})` : ""}. Turns off at <b>${metric} ≤ ${cond.off_below}</b>.`;
+  else why = `Waiting for <b>${metric} ≥ ${cond.on_above}</b> (now ${Math.round(cond.level ?? 0)}). Turns off at ≤ ${cond.off_below}.`;
+  if (f.hold_remaining_s > 0 && f.mode !== "manual") why += ` Minimum ${f.on ? "on" : "off"} time: ${mins(f.hold_remaining_s)} left.`;
+  const run = lastRun(name);
+  const sp = name === "cooling" ? `<button class="btn" data-ctl="${name}" data-set="temp_down">− setpoint</button><span class="why">${f.target_f ?? "–"}°F</span><button class="btn" data-ctl="${name}" data-set="temp_up">+ setpoint</button>` : "";
+  return `<article class="card feat"><div class="feat-h"><h3>${label}</h3>${chips.join("")}
+      <div class="ms" role="group" aria-label="${label} mode"><button aria-pressed="${f.mode !== "manual"}" data-ctl="${name}" data-mode="auto">AUTO</button><button aria-pressed="${f.mode === "manual"}" data-ctl="${name}" data-mode="manual">MANUAL</button></div></div>
+    <div class="why">${why}${run ? " " + run : ""}</div>
+    ${f.error ? `<div class="why" style="color:var(--bad)">${esc(f.error)}</div>` : ""}
+    <div class="row"><button class="btn ${f.on ? "" : "primary"}" data-ctl="${name}" data-set="on" ${f.on ? "disabled" : ""}>Turn on</button><button class="btn ${f.on ? "lit" : ""}" data-ctl="${name}" data-set="off" ${f.on ? "" : "disabled"}>Turn off</button>${sp}</div>
+  </article>`;
+}
+
+function heaterCard(){
+  const h = S.heater, presses = (S.airHist?.events || []).filter(e => e.type === "heater");
+  const last = presses[presses.length - 1];
+  const line = S.up.heater ? `Board at ${esc(h.board_ip)} · signal ${h.rssi} dBm.` : S.up.heater === false ? `<span style="color:var(--bad)">Board not answering.</span>` : "Checking the board…";
+  return `<article class="card feat"><div class="feat-h"><h3>Heater</h3><span class="chip">IR remote</span></div>
+    <div class="heat-pad"><button class="btn" data-heat="power">Power</button><button class="btn" data-heat="down">− 1°</button><button class="btn" data-heat="up">+ 1°</button><button class="btn" data-heat="timer">Timer</button></div>
+    <div class="why">${line} ${last ? `Last press: ${esc(last.button)}${last.n > 1 ? " ×" + last.n : ""} at ${dayhm(last.ts)}${last.ok ? "" : " (failed)"}.` : ""} The heater can't report back, so this shows presses sent, not whether it's on.</div>
+  </article>`;
+}
+
+function renderFeatures(){
+  const fs = S.air?.features || {};
+  let html = fs.ventilation ? featureCard("ventilation", fs.ventilation) : "";
+  html += heaterCard();
+  html += fs.cooling ? featureCard("cooling", fs.cooling)
+    : `<article class="card feat off-season"><div class="feat-h"><h3>Air conditioner</h3><span class="chip">off for season</span></div>
+       <div class="why">Disabled in airctl's config.toml (<code>enabled = false</code> under cooling). Turn it back on there and restart airctl.</div></article>`;
+  $("#features").innerHTML = html;
+}
+
+/* chart */
+function renderChart(){
+  const svg = $("#chart"), h = S.airHist; if (!h) return;
+  const now = Date.now()/1000, x0 = now - S.hours*3600;
+  const raw = (h.readings || []).filter(r => r.ts >= x0 && r[S.metric] != null);
+  const bucket = S.hours <= 6 ? 120 : S.hours <= 24 ? 600 : 1800, b = new Map();
+  raw.forEach(r => { const k = Math.floor(r.ts / bucket); const a = b.get(k) || [0,0]; a[0] += r[S.metric]; a[1]++; b.set(k, a); });
+  const pts = [...b].map(([k,[s,n]]) => [k*bucket + bucket/2, s/n]);
+  const W = 640, H = 210, L = 40, R = 12, T = 12, B = 24;
+  const lim = {co2:[400, Math.max(1600, ...pts.map(p=>p[1]+100))], temp_f:[Math.min(66, ...pts.map(p=>p[1]-1)), Math.max(76, ...pts.map(p=>p[1]+1))], humidity:[Math.min(20, ...pts.map(p=>p[1]-3)), Math.max(45, ...pts.map(p=>p[1]+3))]}[S.metric];
+  const X = t => L + (t - x0) / (now - x0) * (W - L - R), Y = v => T + (1 - (v - lim[0]) / (lim[1] - lim[0])) * (H - T - B);
+  let s = "";
+  const spans = (pred, start) => { const out = []; let open = null;
+    (h.events || []).filter(pred).forEach(e => { if (start(e)) { if (open == null) open = e.ts; } else if (open != null) { out.push([open, e.ts]); open = null; } });
+    if (open != null) out.push([open, now]); return out.filter(([a,c]) => c > x0); };
+  spans(e => e.type === "display", e => e.on === false).forEach(([a,c]) => s += `<rect x="${X(Math.max(a,x0))}" y="${T}" width="${Math.max(1, X(c) - X(Math.max(a,x0)))}" height="${H-T-B}" fill="var(--muted)" fill-opacity=".1"/>`);
+  [["ventilation","var(--teal)"],["cooling","#2F6FD0"]].forEach(([f,col]) =>
+    spans(e => e.type === "switch" && e.feature === f, e => e.on).forEach(([a,c]) => s += `<rect x="${X(Math.max(a,x0))}" y="${T}" width="${Math.max(2, X(c) - X(Math.max(a,x0)))}" height="${H-T-B}" fill="${col}" fill-opacity=".2"/>`));
+  const step = {co2:200, temp_f:2, humidity:5}[S.metric];
+  for (let v = Math.ceil(lim[0]/step)*step; v <= lim[1]; v += step) s += `<line x1="${L}" x2="${W-R}" y1="${Y(v)}" y2="${Y(v)}" stroke="var(--rule)"/><text x="${L-6}" y="${Y(v)+3}" text-anchor="end">${v}</text>`;
+  const cond = (S.air?.features?.ventilation?.conditions || []).find(c => c.metric === S.metric);
+  if (cond) [[cond.off_below,"off","var(--warn)"],[cond.on_above,"on","var(--bad)"]].forEach(([v,l,c]) => s += `<line x1="${L}" x2="${W-R}" y1="${Y(v)}" y2="${Y(v)}" stroke="${c}" stroke-dasharray="4 3"/><text x="${W-R-2}" y="${Y(v)-4}" text-anchor="end">vent ${l} ${v}</text>`);
+  const tick = S.hours <= 6 ? 3600 : S.hours <= 24 ? 4*3600 : 12*3600, tz = new Date().getTimezoneOffset()*60;
+  for (let t = Math.ceil((x0 - tz)/tick)*tick + tz; t <= now; t += tick) s += `<text x="${X(t)}" y="${H-6}" text-anchor="middle">${S.hours > 24 ? dayhm(t) : hm(t)}</text>`;
+  if (pts.length > 1) {
+    const d = pts.map((p,i) => (i ? "L" : "M") + X(p[0]).toFixed(1) + " " + Y(p[1]).toFixed(1)).join(" ");
+    s += `<path d="${d} L${X(pts[pts.length-1][0])} ${H-B} L${X(pts[0][0])} ${H-B} Z" fill="var(--teal)" fill-opacity=".08"/><path d="${d}" fill="none" stroke="var(--teal)" stroke-width="1.8" stroke-linejoin="round"/>`;
+    const e = pts[pts.length-1]; s += `<circle cx="${X(e[0])}" cy="${Y(e[1])}" r="4" fill="var(--teal)" stroke="var(--card)" stroke-width="2"/>`;
+    const pk = pts.reduce((a,p) => p[1] > a[1] ? p : a), unit = {co2:" ppm", temp_f:"°F", humidity:"%"}[S.metric];
+    s += `<text x="${Math.min(W-R-60, Math.max(L+60, X(pk[0])))}" y="${Math.max(T+8, Y(pk[1])-7)}" text-anchor="middle">peak ${S.metric === "temp_f" ? pk[1].toFixed(1) : Math.round(pk[1])}${unit} · ${hm(pk[0])}</text>`;
+  } else s += `<text x="${W/2}" y="${H/2}" text-anchor="middle">No readings in this range</text>`;
+  svg.innerHTML = s;
+}
+
+/* lights */
+function hexes(l){
+  const pos = [[22,14],[42,14],[12,31],[32,31],[52,31],[22,48],[42,48]], f = l.ct ? (l.ct - 1500) / 2500 : 0;
+  const fill = l.on ? `color-mix(in srgb, #FFB347 ${Math.round((1-f)*100)}%, #F2F0FF)` : "var(--rule)";
+  return `<svg width="64" height="64" viewBox="0 0 64 64" aria-hidden="true">` + pos.map(([x,y]) => `<polygon points="${[...Array(6)].map((_,i) => { const a = Math.PI/3*i + Math.PI/6; return (x+9*Math.cos(a)).toFixed(1)+","+(y+9*Math.sin(a)).toFixed(1); }).join(" ")}" fill="${fill}" fill-opacity="${l.on ? .35 + (l.brightness||0)/150 : 1}" stroke="var(--card)" stroke-width="1.5"/>`).join("") + `</svg>`;
+}
+function renderLeafs(){
+  const st = S.leaf; if (!st) { $("#leafs").innerHTML = `<div class="card why">leafd is not answering.</div>`; return; }
+  if (st.sun) $("#sun").textContent = `sun ${st.sun.elevation}° · target ${st.sun.brightness}% · ${st.sun.ct} K`;
+  const dragging = document.activeElement && document.activeElement.dataset.bri;
+  if (dragging) return;   // don't redraw under a slider being dragged
+  $("#leafs").innerHTML = st.devices.map(l => {
+    const desc = l.error ? `<span style="color:var(--bad)">Not reachable: ${esc(l.error)}</span>`
+      : {FOLLOW:"Brightness and colour follow the sun.", FOLLOW_TEMP:"Your brightness is kept; colour follows the sun.",
+         MANUAL:"Left alone (colour or scene chosen) until turned off and on, or Follow sun.", OFF:"Off. leafd never turns lights on by itself."}[l.mode] || "Waiting for the first reading.";
+    return `<article class="card leaf"><div>${hexes(l)}</div><div class="leaf-b">
+      <div class="feat-h"><h3>Elements ${esc(l.id)}</h3><span class="chip ${l.on ? "on" : ""}">${l.on ? `${l.brightness}% · ${l.color_mode === "ct" ? l.ct + " K" : l.color_mode}` : "off"}</span></div>
+      <div class="states">${LEAF_MODES.map(m => `<span class="${m === l.mode ? "cur" : ""}">${LEAF_TXT[m]}</span>`).join("")}</div>
+      <div class="why">${l.panels ? l.panels + " panels · " : ""}${desc}</div>
+      <div class="slide"><span>dim</span><input type="range" min="1" max="100" value="${l.brightness || 1}" data-bri="${esc(l.id)}" aria-label="${esc(l.id)} brightness" ${l.on ? "" : "disabled"}><span>${l.brightness ?? "–"}%</span></div>
+      <div class="row"><button class="btn ${l.on ? "lit" : "primary"}" data-leaf="${esc(l.id)}" data-a="${l.on ? "off" : "on"}">${l.on ? "Turn off" : "Turn on"}</button>
+        <button class="btn primary" data-leaf="${esc(l.id)}" data-a="follow" ${l.mode === "FOLLOW" ? "disabled" : ""}>Follow sun</button></div>
+    </div></article>`; }).join("");
+}
+
+/* shades + outlets */
+function renderKasa(){
+  const k = S.kasa; if (!k) return;
+  const active = document.activeElement;
+  if (!(active && active.dataset.shade)) $("#shades").innerHTML = (k.shades || []).map(s => {
+    const max = s.max_position ?? 100, pct = s.position ?? 0;
+    return `<div class="shade"><div class="win"><div class="blind" style="height:${pct}%"></div>${max < 100 ? `<div class="nogo" style="height:${100-max}%"></div>` : ""}${s.moving ? `<div class="mv">moving</div>` : ""}</div>
+      <div class="shade-b"><div class="shade-h"><span class="nm">${esc(pretty(s.alias))}</span><span class="pct">${pct}%</span></div>
+        <input type="range" min="0" max="100" value="${pct}" data-shade="${esc(s.alias)}" aria-label="${esc(s.alias)} position" ${s.writable ? "" : "disabled"}>
+        <div class="row"><button class="btn" data-sh="${esc(s.alias)}" data-a="open">Open</button><button class="btn" data-sh="${esc(s.alias)}" data-a="close">Close${max < 100 ? " to " + max : ""}</button><button class="btn" data-sh="${esc(s.alias)}" data-a="stop">Stop</button></div>
+        <div class="sm ${s.battery_low ? "low" : ""}">battery ${s.battery_percent ?? "–"}%${s.charging ? " · charging" : ""}${max < 100 ? ` · limit ${max}` : ""}</div></div></div>`; }).join("") || `<div class="why">No shades found.</div>`;
+  $("#outs").innerHTML = (k.outlets || []).filter(o => o.primary).map(o => {
+    const lock = KASA_LOCKED[o.alias];
+    return `<button class="out ${o.state === "on" ? "on" : ""} ${lock ? "locked" : ""}" data-out="${esc(o.alias)}" data-state="${o.state}" ${lock ? `aria-disabled="true" title="${lock}"` : ""}><span class="lamp"></span><span>${esc(pretty(o.alias))}${lock ? `<small>${lock}</small>` : ""}</span></button>`; }).join("");
+  clearTimeout(S.shadeT);
+  if ((k.shades || []).some(s => s.moving)) S.shadeT = setTimeout(refreshFast, 1500);
+}
+
+/* activity */
+function feedItems(){
+  const air = (S.airHist?.events || []).map(e => {
+    const f = FEAT[e.feature] || e.feature;
+    switch (e.type) {
+      case "switch": return {ts:e.ts, src:"climate", manual:!!e.manual, what:`${f} ${e.on ? "on" : "off"}`, why:e.reason};
+      case "mode": return {ts:e.ts, src:"climate", manual:true, what:`${f} → ${String(e.mode).toUpperCase()}`, why:e.reason};
+      case "setpoint": return {ts:e.ts, src:"climate", manual:true, what:`${f} setpoint ${e.target_f}°F`, why:e.reason};
+      case "error": return {ts:e.ts, src:"climate", what:`${f} error`, why:e.message};
+      case "feedback": return {ts:e.ts, src:"climate", manual:true, what:`Feedback: ${String(e.value).replace("_"," ")}`, why:`co2 ${e.co2} · ${e.temp_f}°F`};
+      case "display": return {ts:e.ts, src:"climate", what:`Tivoo display ${e.on ? "on" : "off"}`, why:e.reason};
+      case "start": return {ts:e.ts, src:"climate", what:"airctl started", why:(e.features || []).map(x => FEAT[x] || x).join(", ")};
+      case "heater": return {ts:e.ts, src:"heater", manual:true, what:`Heater ${e.button}${e.n > 1 ? " ×" + e.n : ""}${e.ok ? "" : " failed"}`, why:e.error || e.source};
+      default: return null;
+    }});
+  const leaf = (S.leafHist?.events || []).map(e => {
+    switch (e.type) {
+      case "mode": return {ts:e.ts, src:"lights", what:`${e.device} → ${LEAF_TXT[e.mode] || e.mode}`, why:e.reason};
+      case "command": return {ts:e.ts, src:"lights", manual:true, what:`${e.device} ${e.action}${e.value != null ? " " + e.value + "%" : ""}`, why:e.source};
+      case "unreachable": return {ts:e.ts, src:"lights", what:`${e.device} unreachable`, why:e.error};
+      case "start": return {ts:e.ts, src:"lights", what:"leafd started", why:(e.devices || []).join(", ")};
+      default: return null;
+    }});
+  return air.concat(leaf).filter(Boolean).sort((a,b) => b.ts - a.ts);
+}
+function renderFeed(){
+  const all = feedItems().filter(i => S.filter === "all" || i.src === S.filter || (S.filter === "manual" && i.manual));
+  const rows = all.slice(0, S.rows);
+  $("#feed").innerHTML = rows.map(i => `<div class="ev"><time>${dayhm(i.ts)}</time><span class="src ${i.src}">${i.src}</span><span>${esc(i.what)} <span class="r">${esc(i.why || "")}</span></span></div>`).join("")
+    || `<div class="why" style="padding:.6rem 0">Nothing logged in this range yet.</div>`;
+  $("#more").hidden = all.length <= S.rows;
+}
+
+/* ---------------------------------------------------------------- events */
+document.addEventListener("click", e => {
+  const b = e.target.closest("button"); if (!b || b.disabled) return;
+  if (b.dataset.ctl && b.dataset.mode) return act(b, `/api/air/control?feature=${b.dataset.ctl}&mode=${b.dataset.mode}&source=panel`, `${FEAT[b.dataset.ctl]}: ${b.dataset.mode.toUpperCase()}`);
+  if (b.dataset.ctl && b.dataset.set) return act(b, `/api/air/control?feature=${b.dataset.ctl}&set=${b.dataset.set}&source=panel`, `${FEAT[b.dataset.ctl]}: ${b.dataset.set.replace("_"," ")}`);
+  if (b.dataset.heat) {
+    // Like the Stream Deck keys: after 5 s of quiet, the first up/down press only wakes the heater's display, so send two.
+    const quiet = Date.now() - (S.lastHeat || 0) > 5000, n = (b.dataset.heat === "up" || b.dataset.heat === "down") && quiet ? 2 : 1;
+    S.lastHeat = Date.now();
+    return act(b, `/api/air/heater/press/${b.dataset.heat}?n=${n}&source=panel`, `Heater ${b.dataset.heat} sent`);
+  }
+  if (b.dataset.leaf) return act(b, `/api/leaf/device/${b.dataset.leaf}/${b.dataset.a}?source=panel`, `${b.dataset.leaf}: ${b.dataset.a}`);
+  if (b.dataset.sh) return act(b, `/api/kasa/shade/${b.dataset.sh}/${b.dataset.a}`, `${pretty(b.dataset.sh)}: ${b.dataset.a}`);
+  if (b.dataset.out) {
+    if (KASA_LOCKED[b.dataset.out]) return toast(`${pretty(b.dataset.out)} is ${KASA_LOCKED[b.dataset.out]}`);
+    const to = b.dataset.state === "on" ? "off" : "on";
+    return act(b, `/api/kasa/${to}/${b.dataset.out}`, `${pretty(b.dataset.out)} ${to}`);
+  }
+  if (b.dataset.fb) return act(b, `/api/air/feedback?value=${b.dataset.fb}`, "Thanks, noted");
+  const seg = b.closest(".seg");
+  if (seg) {
+    $$(`#${seg.id} button`).forEach(x => x.setAttribute("aria-pressed", x === b));
+    if (seg.id === "metric") { S.metric = b.dataset.v; renderChart(); }
+    if (seg.id === "range") { S.hours = +b.dataset.v; refreshSlow(); }
+    if (seg.id === "filt") { S.filter = b.dataset.v; S.rows = 20; renderFeed(); }
+  }
+  if (b.id === "more") { S.rows += 30; renderFeed(); }
+});
+document.addEventListener("change", e => {
+  const t = e.target;
+  if (t.dataset.bri) { act(null, `/api/leaf/device/${t.dataset.bri}/brightness?value=${t.value}&source=panel`, `${t.dataset.bri}: ${t.value}%`); t.blur(); }
+  if (t.dataset.shade) { act(null, `/api/kasa/shade/${t.dataset.shade}/${t.value}`, `${pretty(t.dataset.shade)} → ${t.value}%`).then(j => { if (j && j.clamped) toast(`Limited to ${j.limit}%`); }); t.blur(); }
+});
+
+refreshFast().then(refreshSlow); refreshHeater();
+setInterval(refreshFast, 5000); setInterval(refreshSlow, 60000); setInterval(refreshHeater, 120000);
+document.addEventListener("visibilitychange", () => { if (!document.hidden) { refreshFast(); refreshSlow(); } });
+</script>
+</body>
+</html>
