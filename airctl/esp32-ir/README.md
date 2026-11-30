@@ -1,7 +1,9 @@
 # IR sender for the Twin-Star heater (QT Py ESP32-S3 + CircuitPython)
 
-Hardware: Adafruit QT Py ESP32-S3 (No PSRAM) + Adafruit 940nm IR LED emitter (STEMMA, product 5639).
-The STEMMA QT cable is wired yellow (GPIO40/SCL1) to IN, red (3.3V) to V+, and black to GND.
+Hardware: Adafruit QT Py ESP32-S3 (No PSRAM) + an IR transceiver board on the STEMMA QT cable
+(it replaced the Adafruit 5639 emitter on 2026-11-30).
+Yellow (GPIO40/SCL1) drives the emitter, blue (GPIO41/SDA1) is the receiver output (unused by
+`code.py` so far), red is 3.3V and black is GND. A loopback test read the sent frames back on GPIO41.
 
 Flashing CircuitPython: `esptool write-flash -z 0x0 adafruit-circuitpython-adafruit_qtpy_esp32s3_nopsram-en_US-10.3.2.bin`
 (erase first). Then copy `code.py` onto the CIRCUITPY drive.
