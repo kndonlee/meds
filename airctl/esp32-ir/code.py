@@ -104,6 +104,12 @@ def start_wifi():
         return
     import wifi
     import socketpool
+    if server is not None:      # free port 80 first, or the new bind fails and the board goes deaf
+        try:
+            server.close()
+        except Exception:
+            pass
+        server = None
     try:
         wifi.radio.hostname = os.getenv("HOSTNAME") or "heater-ir"
         wifi.radio.connect(ssid, os.getenv("WIFI_PASSWORD"))
@@ -137,7 +143,7 @@ def respond(conn, code, obj):
 
 def status():
     import wifi
-    return {"ok": True, "ip": ip, "rssi": wifi.radio.ap_info.rssi if wifi.radio.ap_info else None,
+    return {"ok": True, "ip": str(wifi.radio.ipv4_address), "rssi": wifi.radio.ap_info.rssi if wifi.radio.ap_info else None,
             "buttons": BUTTONS, "sent": sent_count, "last": last_sent, "uptime_s": int(time.monotonic())}
 
 
@@ -196,7 +202,7 @@ while True:
     if time.monotonic() - last_wifi_check > 30:
         last_wifi_check = time.monotonic()
         import wifi
-        if not wifi.radio.connected:
-            print("wifi lost; reconnecting")
+        if server is None or not wifi.radio.connected:
+            print("wifi or http down; restarting")
             start_wifi()
     time.sleep(0.01)
