@@ -235,6 +235,7 @@ async def run(cfg):
         return {**latest, "colors": list(dcfg.get("colors", [1100, 1500])),
                 "lux": None if ambient is None or ambient.lux is None else round(ambient.lux, 1),
                 "display_dark": bool(ambient and ambient.dark),
+                "screen_asleep": bool(ambient and ambient.asleep),
                 "features": {c.name: c.snapshot() for c in controls}, "server_ts": time.time()}
 
     gcfg = cfg.get("audio_guard", {})
@@ -247,7 +248,7 @@ async def run(cfg):
     ambient = ambient_task = None
     if acfg.get("enabled", False):
         async def on_dark(dark, lux):
-            datalog.event("display", on=not dark, reason=f"room {'dark' if dark else 'light'} ({lux:.1f} lux)")
+            datalog.event("display", on=not dark, reason=f"room {'dark' if dark else 'light'} ({ambient.why()})")
             await display.set_dark(dark)
         ambient = AmbientLight(on_change=on_dark, on_reading=display.set_lux,
                                **{k: v for k, v in acfg.items() if k != "enabled"})

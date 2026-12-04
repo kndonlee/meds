@@ -48,6 +48,8 @@ dark_after_seconds = 15   # ... for this long -> screen off
 light_above = 1.8         # lux at/above this ...
 light_after_seconds = 15  # ... for this long -> screen back on
 poll_seconds = 5
+# The sensor freezes while the Mac's own screen sleeps, so a sleeping screen counts as dark.
+screen_asleep_is_dark = true
 
 [display]
 type = "tivoo"           # or "none"
