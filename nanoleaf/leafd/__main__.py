@@ -4,6 +4,7 @@
   python -m leafd now             print the values for this moment
   python -m leafd table [date]    print a day's schedule (YYYY-MM-DD)
   python -m leafd demo [seconds]  sweep a whole day in ~18 s on the real lights, then restore them
+  python -m leafd outages [days]  list the times a controller stopped answering (default 30 days)
 
 Settings: config.json (gitignored; see config.example.json). Tokens: tokens.env (gitignored).
 """
@@ -54,11 +55,15 @@ class Follower:
             if name in self.devices:
                 d = self.devices[name]
                 d.mode, d.last = st.get("mode"), tuple(st["last"]) if st.get("last") else None
+                d.down_since = st.get("down_since")   # an outage in progress survives a restart
+                d.error = st.get("down_error")
 
     def _save_state(self):
         tmp = self.state_path + ".tmp"
         with open(tmp, "w") as f:
-            json.dump({n: {"mode": d.mode, "last": d.last} for n, d in self.devices.items()}, f)
+            json.dump({n: {"mode": d.mode, "last": d.last, "down_since": d.down_since,
+                           "down_error": d.error if d.down_since else None}
+                       for n, d in self.devices.items()}, f)
         os.replace(tmp, self.state_path)
 
     def log(self, msg):
@@ -70,14 +75,22 @@ class Follower:
         with dev.lock:
             saw_off, dev.saw_off = dev.saw_off, False
             forced, dev.force_follow = dev.force_follow, False
+            down_error = dev.error
             try:
                 s = dev.read()
             except Exception as e:
-                if dev.error is None:
+                started = dev.down_since is None
+                if started:
+                    dev.down_since, dev.down_failures = time.time(), 0
                     self.events.log("unreachable", device=dev.name, error=str(e)[:200])
+                dev.down_failures += 1
                 dev.error = str(e)[:200]
                 self.log(f"{dev.name}: {e}")
+                if started:
+                    self._save_state()
                 return
+            if dev.down_since is not None:
+                self._outage_over(dev, down_error)
             was = dev.mode
             mode, last = (OFF, None) if forced else (dev.mode, dev.last)  # OFF -> on = full FOLLOW
             mode, body, last = step(mode, last, saw_off, s, bri, ct)
@@ -98,6 +111,20 @@ class Follower:
             dev.mode, dev.last = mode, last
         if changed:
             self._save_state()
+
+    def _outage_over(self, dev, error):
+        """The controller answers again: record how long it was gone (data/outages.jsonl is kept
+        for good, unlike the daily event files)."""
+        start, end = dev.down_since, time.time()
+        rec = {"device": dev.name, "start": round(start, 1), "end": round(end, 1),
+               "start_time": datetime.fromtimestamp(start, self.tz).isoformat(timespec="seconds"),
+               "seconds": round(end - start), "failed_polls": dev.down_failures, "error": error}
+        dev.down_since, dev.down_failures = None, 0
+        with open(os.path.join(self.events.dir, "outages.jsonl"), "a") as f:
+            f.write(json.dumps(rec) + "\n")
+        self.events.log("reachable", device=dev.name, seconds=rec["seconds"], error=error)
+        self.log(f"{dev.name}: reachable again after {fmt_span(rec['seconds'])}")
+        self._save_state()
 
     def run(self):
         for d in self.devices.values():
@@ -150,6 +177,37 @@ class Follower:
 
 # ---- one-shot commands
 
+def fmt_span(seconds):
+    m, s = divmod(int(seconds), 60)
+    h, m = divmod(m, 60)
+    return f"{h}h {m:02d}m" if h else f"{m}m {s:02d}s" if m else f"{s}s"
+
+
+def outages(cfg, days=30.0):
+    path = os.path.join(HERE, cfg.get("data_dir", "data"), "outages.jsonl")
+    cutoff, rows = time.time() - days * 86400, []
+    try:
+        with open(path) as f:
+            for line in f:
+                try:
+                    rec = json.loads(line)
+                except ValueError:
+                    continue
+                if rec.get("end", 0) >= cutoff:
+                    rows.append(rec)
+    except OSError:
+        pass
+    if not rows:
+        print(f"no outages recorded in the last {days:g} days")
+        return
+    for r in rows:
+        print(f"{r['start_time']}  {r['device']}  {fmt_span(r['seconds']):>9}  {r.get('error') or ''}")
+    print()
+    for name in sorted({r["device"] for r in rows}):
+        mine = [r["seconds"] for r in rows if r["device"] == name]
+        print(f"{name}: {len(mine)} outages, {fmt_span(sum(mine))} in total, longest {fmt_span(max(mine))}")
+
+
 def demo(f, seconds=18.0):
     devs = list(f.devices.values())
     before = {d.name: d.read() for d in devs}
@@ -196,6 +254,8 @@ def main():
         Follower(cfg).run()
     elif cmd == "demo":
         demo(Follower(cfg), float(sys.argv[2]) if len(sys.argv) > 2 else 18.0)
+    elif cmd == "outages":
+        outages(cfg, float(sys.argv[2]) if len(sys.argv) > 2 else 30.0)
     elif cmd == "table":
         table(cfg, tz, sys.argv[2] if len(sys.argv) > 2 else None)
     else:

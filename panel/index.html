@@ -410,6 +410,7 @@ function feedItems(){
       case "mode": return {ts:e.ts, src:"lights", what:`${e.device} → ${LEAF_TXT[e.mode] || e.mode}`, why:e.reason};
       case "command": return {ts:e.ts, src:"lights", manual:true, what:`${e.device} ${e.action}${e.value != null ? " " + e.value + "%" : ""}`, why:e.source};
       case "unreachable": return {ts:e.ts, src:"lights", what:`${e.device} unreachable`, why:e.error};
+      case "reachable": return {ts:e.ts, src:"lights", what:`${e.device} reachable again`, why:`offline ${Math.round((e.seconds||0)/60)} min`};
       case "start": return {ts:e.ts, src:"lights", what:"leafd started", why:(e.devices || []).join(", ")};
       default: return null;
     }});

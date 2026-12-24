@@ -28,6 +28,8 @@ class Device:
         self.state = None             # last /state read
         self.seen_at = None
         self.error = None
+        self.down_since = None        # start of the current outage (epoch), None while reachable
+        self.down_failures = 0
 
     def listen(self, wake):
         """Background thread on the controller's event stream, so a quick off/on between
